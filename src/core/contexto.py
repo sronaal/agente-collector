@@ -39,6 +39,11 @@ class MetricasInternas:
     ultimo_heartbeat: float = 0.0
     inicio_agente: float = 0.0
     llamadas_activas: int = 0
+    ws_conexiones_exitosas: int = 0
+    ws_conexiones_fallidas: int = 0
+    ws_eventos_enviados: int = 0
+    ws_eventos_fallidos: int = 0
+    ws_reconexiones: int = 0
 
 
 class ContextoEjecucion:

@@ -36,6 +36,7 @@ class GestorColas:
         self,
         almacen_buffer: Any,
         estrategia_transmision: Any = None,
+        estrategia_buffer_flush: Any = None,
         tamano_maximo_cola: int = 1000,
         intervalo_flush: int = 60,
     ) -> None:
@@ -43,6 +44,8 @@ class GestorColas:
         self.almacen = almacen_buffer
         # Estrategia de transmision (HTTP batch o WebSocket realtime)
         self.estrategia = estrategia_transmision
+        # Estrategia para flush de buffer (HTTP batch por defecto)
+        self.estrategia_flush = estrategia_buffer_flush or estrategia_transmision
         # Capacidad maxima de la cola en memoria (backpressure threshold)
         self.tamano_maximo = tamano_maximo_cola
         # Intervalo en segundos entre intentos de vaciar buffer SQLite
@@ -211,7 +214,7 @@ class GestorColas:
                 # Crear comando para sincronizar buffer con backend
                 comando = ComandoVaciarBuffer(
                     almacen_buffer=self.almacen,
-                    estrategia_transmision=self.estrategia,
+                    estrategia_transmision=self.estrategia_flush,
                     gestor_colas=self,
                     tamano_lote=50,
                 )

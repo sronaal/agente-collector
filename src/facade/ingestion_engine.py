@@ -123,6 +123,7 @@ class MotorIngestion:
         self.gestor_colas = GestorColas(
             almacen_buffer=self.almacen,
             estrategia_transmision=self.estrategia_ws,
+            estrategia_buffer_flush=self.estrategia_http,
             intervalo_flush=self.config.buffer.intervalo_flush,
         )
 
