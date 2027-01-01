@@ -14,6 +14,7 @@ from __future__ import annotations
 
 # Tipos para firmas de metodos con type hints
 from datetime import datetime, timezone
+from uuid import uuid4
 from typing import Any, Dict, List, Optional, Union
 
 # Interfaz base para el patron Command
@@ -97,6 +98,7 @@ class ComandoProcesarEvento(ComandoBase):
             # Inyectan agent_id y pbx_id del contexto de ejecucion.
             if tipo not in TIPOS_LLAMADA:
                 evento_sistema = {
+                    "event_id": uuid4().hex,
                     "tipo": "sistema",
                     "event_type": tipo,
                     "subtype": None,

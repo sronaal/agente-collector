@@ -89,10 +89,11 @@ class ComandoVaciarBuffer(ComandoBase):
                 )
 
                 if exito:
-                    # Extraer IDs de eventos que se enviaron correctamente
-                    ids_exitosos = [e.get("event_id") for e in eventos if e.get("event_id")]
-                    # Marcar como enviados en el buffer (no se reenviaran)
-                    await self.almacen.marcar_como_enviados(ids_exitosos)
+                    # El buffer guarda con ID vacio los eventos que no traen uno:
+                    # tambien hay que marcarlos, o se reenviarian sin fin.
+                    ids_exitosos = [e.get("event_id", "") for e in eventos]
+                    if not await self.almacen.marcar_como_enviados(ids_exitosos):
+                        return False
                     # Actualizar contador de eventos transmitidos
                     self.contexto.metricas.eventos_transmitidos += len(ids_exitosos)
 
@@ -108,6 +109,7 @@ class ComandoVaciarBuffer(ComandoBase):
                     )
                     return False
 
+            await self.almacen.limpiar_enviados()
             return True
 
         except Exception as error:

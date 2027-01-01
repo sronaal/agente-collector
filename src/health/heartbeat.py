@@ -18,6 +18,10 @@ from src.core.contexto import ContextoEjecucion, EstadoAgente
 from src.core.logger import LoggerEstructurado
 
 
+# Segundos entre heartbeats mientras el agente esta en modo seguro
+INTERVALO_SIN_BACKEND = 10
+
+
 class HeartbeatManager:
     """Gestiona el envio periodico de heartbeats al backend.
 
@@ -84,8 +88,12 @@ class HeartbeatManager:
                         }
                     )
 
-                # Esperar el intervalo antes del proximo heartbeat
-                await asyncio.sleep(self.intervalo)
+                # Sin backend se consulta mas seguido: al volver, el heartbeat
+                # es lo que reanuda el envio de eventos.
+                await asyncio.sleep(
+                    min(self.intervalo, INTERVALO_SIN_BACKEND)
+                    if self.contexto.esta_en_modo_seguro() else self.intervalo
+                )
 
             except asyncio.CancelledError:
                 break

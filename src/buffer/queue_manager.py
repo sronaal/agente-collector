@@ -10,11 +10,15 @@ from __future__ import annotations
 
 # Modulo para manejo de tareas asincronas y colas (asyncio.Queue)
 import asyncio
+import time
 # Tipos para firmas de metodos con type hints
 from typing import Any, Dict, List, Optional
 
 # Logger estructurado singleton para registro de eventos
 from src.core.logger import LoggerEstructurado
+
+# Segundos entre intentos de enviar lo pendiente mientras el backend no responde
+ESPERA_REINTENTO = 5.0
 
 
 class GestorColas:
@@ -54,6 +58,11 @@ class GestorColas:
         self._cola: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(
             maxsize=tamano_maximo_cola
         )
+        # Mientras haya pendientes, lo nuevo tambien pasa por el buffer para que
+        # el backend reciba todo en orden. True al inicio: puede haber eventos
+        # de una ejecucion anterior.
+        self._hay_pendientes = True
+        self._proximo_intento = 0.0
         # Bandera de actividad del gestor
         self._activo = False
         # Tarea asincrona del bucle de procesamiento
@@ -95,9 +104,9 @@ class GestorColas:
     async def encolar(self, evento: Dict[str, Any]) -> bool:
         """Encola un evento para su procesamiento.
 
-        Si la cola esta llena (backpressure), almacena
-        directamente en el buffer SQLite para evitar
-        bloqueos en el pipeline.
+        Si la cola esta llena (backpressure), la pasa completa
+        al buffer SQLite antes de guardar el evento, para
+        conservar el orden sin bloquear el pipeline.
 
         Args:
             evento: Evento normalizado a encolar.
@@ -109,11 +118,12 @@ class GestorColas:
             # Verificar si la cola alcanzo su capacidad maxima
             if self._cola.full():
                 self.logger.advertencia(
-                    "Cola llena, almacenando directamente en buffer",
+                    "Cola llena, pasando los eventos al buffer",
                     contexto={"event_id": evento.get("event_id")}
                 )
-                # Backpressure: redirigir directamente al buffer SQLite
-                return await self.almacen.guardar(evento)
+                self._hay_pendientes = True
+                await self._pasar_cola_a_buffer()
+                return await self._guardar(evento)
 
             # Cola tiene espacio: encolar el evento para procesamiento
             await self._cola.put(evento)
@@ -125,14 +135,14 @@ class GestorColas:
                 contexto={"error": str(error)}
             )
             # Fallback seguro: guardar en buffer SQLite
-            return await self.almacen.guardar(evento)
+            return await self._guardar(evento)
 
     async def _procesar_cola(self) -> None:
         """Bucle principal que procesa eventos de la cola.
 
-        Lee eventos de la cola con timeout configurable.
-        Si no hay eventos durante `intervalo_flush` segundos,
-        aprovecha para intentar vaciar el buffer SQLite.
+        Lee eventos de la cola con timeout. Si hay eventos en el
+        buffer, intenta enviarlos cada pocos segundos, lleguen o
+        no eventos nuevos.
         Al recibir cancelacion, ejecuta un vaciado final.
         """
         while self._activo:
@@ -140,7 +150,7 @@ class GestorColas:
                 # Esperar evento con timeout para verificar _activo periodicamente
                 evento = await asyncio.wait_for(
                     self._cola.get(),
-                    timeout=self.intervalo_flush
+                    timeout=ESPERA_REINTENTO if self._hay_pendientes else self.intervalo_flush
                 )
                 # Procesar el evento (transmitir o bufferizar)
                 await self._procesar_evento(evento)
@@ -161,7 +171,7 @@ class GestorColas:
                 )
 
         # Al salir del bucle, guardar eventos restantes en buffer
-        await self._vaciado_final()
+        await self._pasar_cola_a_buffer()
 
     async def _procesar_evento(self, evento: Dict[str, Any]) -> None:
         """Procesa un evento individual de la cola.
@@ -173,6 +183,11 @@ class GestorColas:
         Args:
             evento: Evento a procesar.
         """
+        if self._hay_pendientes:
+            await self._guardar(evento)
+            await self._intentar_vaciar_buffer()
+            return
+
         # Intentar transmision solo si hay estrategia configurada y conexion
         if self.estrategia is not None and self._hay_conexion():
             try:
@@ -190,7 +205,12 @@ class GestorColas:
                 pass
 
         # Fallback: almacenar en buffer offline para transmision posterior
-        await self.almacen.guardar(evento)
+        await self._guardar(evento)
+
+    async def _guardar(self, evento: Dict[str, Any]) -> bool:
+        """Guarda un evento en el buffer y deja anotado que hay pendientes."""
+        self._hay_pendientes = True
+        return await self.almacen.guardar(evento)
 
     def _hay_conexion(self) -> bool:
         """Verifica si hay conexion activa con el backend.
@@ -205,11 +225,12 @@ class GestorColas:
 
     async def _intentar_vaciar_buffer(self) -> None:
         """Intenta vaciar el buffer SQLite cuando hay eventos pendientes y conexion."""
+        if not self._hay_conexion() or time.monotonic() < self._proximo_intento:
+            return
         try:
             # Consultar cantidad de eventos pendientes en buffer
             pendientes = await self.almacen.contar_pendientes()
-            # Solo vaciar si hay pendientes y hay conexion con el backend
-            if pendientes > 0 and self._hay_conexion():
+            if pendientes > 0:
                 from src.commands.flush_buffer import ComandoVaciarBuffer
                 # Crear comando para sincronizar buffer con backend
                 comando = ComandoVaciarBuffer(
@@ -218,19 +239,21 @@ class GestorColas:
                     gestor_colas=self,
                     tamano_lote=50,
                 )
-                await comando.ejecutar()
+                if not await comando.ejecutar():
+                    self._proximo_intento = time.monotonic() + ESPERA_REINTENTO
+                    return
+            self._hay_pendientes = False
         except Exception as error:
             self.logger.error(
                 "Error al vaciar buffer",
                 contexto={"error": str(error)}
             )
 
-    async def _vaciado_final(self) -> None:
-        """Vacia la cola al detener el gestor.
+    async def _pasar_cola_a_buffer(self) -> None:
+        """Pasa la cola en memoria al buffer SQLite.
 
-        Garantiza que ningun evento en memoria se pierda
-        cuando el agente se detiene. Todos los eventos
-        pendientes se guardan en el buffer SQLite.
+        Se usa al detener el gestor, para no perder eventos,
+        y cuando la cola se llena.
         """
         while not self._cola.empty():
             try:

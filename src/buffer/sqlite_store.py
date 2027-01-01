@@ -174,7 +174,7 @@ class AlmacenSQLite:
                 SELECT event_id, timestamp, tipo, datos
                 FROM eventos
                 WHERE estado = 'pendiente'
-                ORDER BY creado_en ASC
+                ORDER BY creado_en ASC, rowid ASC
                 LIMIT ?
                 """,
                 (cantidad,)
@@ -198,15 +198,18 @@ class AlmacenSQLite:
             )
             return []
 
-    async def marcar_como_enviados(self, ids_eventos: List[str]) -> None:
+    async def marcar_como_enviados(self, ids_eventos: List[str]) -> bool:
         """Marca una lista de eventos como enviados (ACK del backend).
 
         Args:
             ids_eventos: Lista de event_id a marcar como enviados.
+
+        Returns:
+            False si no se pudieron marcar: seguirian pendientes.
         """
         # Verificar que hay conexion y lista de IDs a marcar
-        if self._conexion is None or not ids_eventos:
-            return
+        if self._conexion is None:
+            return False
 
         try:
             # Obtener timestamp actual para el campo enviado_en
@@ -226,12 +229,14 @@ class AlmacenSQLite:
 
             # Confirmar todas las actualizaciones
             await self._conexion.commit()
+            return True
 
         except Exception as error:
             self.logger.error(
                 "Error marcando eventos como enviados",
                 contexto={"error": str(error)}
             )
+            return False
 
     async def contar_pendientes(self) -> int:
         """Cuenta los eventos pendientes de transmision.
