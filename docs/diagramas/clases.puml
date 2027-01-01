@@ -66,7 +66,7 @@ package "Connector" as CONNECTOR {
   }
 
   class ConectorAMI {
-    - gestor_llamadas: CallManager
+    - gestor_llamadas: ClienteAMI
     - _cola_eventos: Queue
     + conectar() void
     + desconectar() void
@@ -76,7 +76,7 @@ package "Connector" as CONNECTOR {
   }
 
   ConectorBase <|-- ConectorAMI
-  ConectorAMI --> "1" CallManager : envuelve
+  ConectorAMI --> "1" ClienteAMI : envuelve
 }
 
 ' ========== ITERATOR ==========
@@ -167,7 +167,7 @@ package "Command" as COMMAND {
   }
 
   class ComandoEnviarHeartbeat {
-    + gestor: CallManager
+    + gestor: ClienteAMI
     + ejecutar() bool
   }
 

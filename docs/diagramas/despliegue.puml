@@ -22,7 +22,7 @@ node "Servidor PBX (On-Premise)" as PBX {
     [Cliente WS] as WS_CLIENT
   }
 
-  AMI <..> CONECTOR : Socket TCP\n(asyncio-manager)
+  AMI <..> CONECTOR : Socket TCP\n(cliente propio)
 }
 
 node "Entorno Desarrollo" as DEV {

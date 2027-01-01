@@ -127,7 +127,7 @@ class MotorIngestion:
             intervalo_flush=self.config.buffer.intervalo_flush,
         )
 
-        # Dependencia circular: heartbeat necesita el CallManager del conector
+        # Dependencia circular: heartbeat necesita el ClienteAMI del conector
         # pero el conector aun no existe. Se asigna en iniciar() tras crearlo.
         comando_heartbeat = ComandoEnviarHeartbeat(
             gestor_llamadas=None,
@@ -197,7 +197,7 @@ class MotorIngestion:
         self.stream = StreamAMI(fuente_eventos=self.conector)
         await self.gestor_colas.iniciar()
 
-        # Paso 4: Resolver dependencia circular: asignar CallManager al heartbeat
+        # Paso 4: Resolver dependencia circular: asignar ClienteAMI al heartbeat
         self.heartbeat.comando.gestor = self.conector.gestor_llamadas
 
         # Paso 5: Iniciar tareas periodicas de monitoreo

@@ -54,9 +54,8 @@ prueba_agente/
 **Dependencias:**
 | Paquete | Version | Proposito |
 |---|---|---|
-| `asyncio-manager` | 1.0.1 | Cliente AMI asincrono para Asterisk |
 | `httpx` | >=0.27.0 | Cliente HTTP asincrono con reintentos y TLS |
-| `websockets` | >=12.0 | Cliente WebSocket para eventos en tiempo real |
+| `websockets` | >=14.0 | Cliente WebSocket para eventos en tiempo real |
 | `aiosqlite` | >=0.20.0 | SQLite asincrono para buffer offline |
 | `python-dotenv` | >=1.0.0 | Carga de variables de entorno desde `.env` |
 | `psutil` | >=5.9.0 | Metricas del sistema (CPU, RAM) |
@@ -216,10 +215,9 @@ monitoreo:
 ---
 
 ### `src/connectors/ami_connector.py`
-**Proposito:** Conector que envuelve `CallManager` de `asyncio-manager` para capturar eventos AMI de Asterisk.
+**Proposito:** Conector que usa `ClienteAMI` (`ami_client.py`) para capturar eventos AMI de Asterisk.
 
 **Clase:** `ConectorAMI`
-- Envuelve `asyncio_manager.CallManager`
 - Registra 4 eventos de ciclo de vida de llamada:
   | Evento | Datos extraidos |
   |---|---|

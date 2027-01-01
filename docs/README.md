@@ -118,7 +118,7 @@ prueba_agente/
 │   ├── factories/              # Factory Method
 │   │   └── event_source_factory.py
 │   ├── connectors/             # Conectores a fuentes de datos
-│   │   └── ami_connector.py    # Conexion AMI via asyncio-manager
+│   │   └── ami_connector.py    # Conexion AMI con cliente propio
 │   ├── iterators/              # Iterator
 │   │   └── ami_stream.py       # Stream asincrono de eventos
 │   ├── strategies/             # Strategy
@@ -160,7 +160,7 @@ prueba_agente/
 |---|---|
 | Runtime | Python 3.10+ |
 | Async | asyncio nativo |
-| Conexion AMI | asyncio-manager |
+| Conexion AMI | Cliente propio (`ami_client.py`) |
 | HTTP | httpx |
 | WebSocket | websockets |
 | Buffer | aiosqlite |
