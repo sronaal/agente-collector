@@ -29,7 +29,7 @@ ConectorAMI ──► StreamAsync ──► Normalización ──► Comando
 | Área | Tecnología |
 |------|-----------|
 | Runtime | Python 3.10+, asyncio |
-| AMI | `asyncio-manager` (conexión persistente a Asterisk) |
+| AMI | Cliente propio sobre asyncio (conexión persistente a Asterisk) |
 | HTTP | `httpx` (AsyncClient) |
 | WebSocket | `websockets` |
 | Buffer | `aiosqlite` (SQLite asíncrono) |
@@ -62,11 +62,20 @@ install_agent.sh               # Instalador multi-distro (systemd)
 
 | Categoría | Eventos AMI |
 |-----------|-------------|
-| Ciclo de llamada | NewChannel, Dial, Answer, Hangup |
+| Ciclo de llamada | Newchannel, DialBegin, Newstate, Hangup |
 | CDR | Cdr |
-| Colas (Queue) | QueueParams, QueueEntry, QueueMember, QueueCallerAbandon, AgentConnect, AgentComplete, AgentRingNoAnswer, QueueMemberStatus, QueueMemberPaused |
+| Colas (Queue) | QueueParams, QueueCallerJoin, QueueEntry, QueueMember, QueueCallerAbandon, AgentConnect, AgentComplete, AgentRingNoAnswer, QueueMemberStatus, QueueMemberPause |
 | SIP | PeerStatus, Registry |
 | QoS | RTCPReceived (jitter, RTT, packet loss) |
+
+Probado con Asterisk 20. Los eventos `Cdr` solo llegan si `cdr_manager.conf` tiene `enabled = yes`.
+
+## Pruebas
+
+```bash
+pip install -r requirements.txt
+python -m unittest discover tests
+```
 
 ## Instalación Rápida
 

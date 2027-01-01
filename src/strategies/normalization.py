@@ -505,6 +505,11 @@ class NormalizadorQueue:
         entrada = self._entradas[id_unico]
         entrada.actualizar_con(evento)
 
+        # La entrada se informa de inmediato: sin ella el backend no muestra
+        # la espera ni puede asociar despues la conexion o el abandono.
+        if tipo == "QueueEntry":
+            return entrada.consolidar(self.contexto.agente_id, "QueueEntry")
+
         if tipo == "QueueCallerAbandon":
             registro = entrada.consolidar(self.contexto.agente_id, "abandono_cola")
             del self._entradas[id_unico]

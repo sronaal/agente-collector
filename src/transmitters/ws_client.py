@@ -15,6 +15,7 @@ from enum import Enum
 from typing import Any, Dict, Optional
 
 import websockets
+from websockets.protocol import State
 
 from src.core.logger import LoggerEstructurado
 from src.strategies.retry_policy import BackoffExponencial, EstrategiaReintento
@@ -174,8 +175,8 @@ class ClienteWebSocket:
                 )
                 return True
 
-            except websockets.exceptions.InvalidStatusCode as error:
-                if hasattr(error, 'status_code') and error.status_code in (401, 403):
+            except websockets.exceptions.InvalidStatus as error:
+                if error.response.status_code in (401, 403):
                     await self._manejar_rechazo_autenticacion()
                     return False
                 
@@ -284,7 +285,7 @@ class ClienteWebSocket:
                         ctx = ContextoEjecucion.obtener_instancia()
                         ctx.metricas.ws_reconexiones += 1
                 else:
-                    if self._conexion.closed:
+                    if self._conexion.state is State.CLOSED:
                         self._conectado = False
                         self._estadoConexion = EstadoConexion.DESCONECTADO
                         self.logger.advertencia("WebSocket cerrado detectado")

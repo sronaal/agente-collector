@@ -27,7 +27,7 @@ class ComandoEnviarHeartbeat(ComandoBase):
     2. Verifica que el agente no haya sido revocado
 
     Args:
-        gestor_llamadas: CallManager para enviar Ping AMI.
+        gestor_llamadas: ClienteAMI para enviar Ping AMI.
         cliente_http: Cliente HTTP para heartbeat al backend.
         intervalo: Intervalo entre heartbeats en segundos.
     """
@@ -38,7 +38,7 @@ class ComandoEnviarHeartbeat(ComandoBase):
         cliente_http: Any = None,
         intervalo: int = 30,
     ) -> None:
-        # CallManager de asyncio-manager para enviar Ping a Asterisk
+        # ClienteAMI para enviar Ping a Asterisk
         self.gestor = gestor_llamadas
         # Cliente HTTP para notificar al backend
         self.cliente = cliente_http
@@ -117,13 +117,13 @@ class ComandoEnviarHeartbeat(ComandoBase):
 
         try:
             # Verificar que el socket TCP este conectado
-            if self.gestor._manager.is_connected:
+            if self.gestor.esta_conectado:
                 estado["conectado"] = True
                 # Enviar accion Ping al AMI de Asterisk
-                respuesta = await self.gestor._manager.send_action(
+                respuesta = await self.gestor.enviar_accion(
                     {"Action": "Ping"}
                 )
-                estado["ping_exitoso"] = respuesta.is_success
+                estado["ping_exitoso"] = respuesta.es_exitoso
         except Exception:
             estado["conectado"] = False
 
