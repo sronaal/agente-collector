@@ -534,7 +534,7 @@ class NormalizadorQueue:
 
 
 class NormalizadorSIP:
-    """Normaliza eventos SIP (PeerStatus, Registry) de Asterisk.
+    """Normaliza eventos SIP (PeerStatus, Registry, ContactStatus) de Asterisk.
 
     Los eventos SIP reflejan cambios en el estado de peers
     (registro/desregistro) y troncales (conexion/perdida).
@@ -542,7 +542,7 @@ class NormalizadorSIP:
     """
 
     EVENTOS_SIP = frozenset({
-        "PeerStatus", "Registry",
+        "PeerStatus", "Registry", "ContactStatus",
     })
 
     def __init__(self) -> None:
@@ -584,7 +584,7 @@ class NormalizadorLogSIP:
     """
 
     EVENTOS_LOG_SIP = frozenset({
-        "PeerStatus", "Registry",
+        "PeerStatus", "Registry", "ContactStatus",
     })
 
     def __init__(self) -> None:
@@ -634,13 +634,13 @@ class NormalizadorLogSIP:
                 return "ERROR", "auth"
             elif estado_lower == "registered":
                 return "INFO", "auth"
-            return "WARN", "auth"
-        else:  # PeerStatus
-            if estado_lower in ("unregistered", "rejected"):
+            return "WARNING", "auth"
+        else:  # PeerStatus (chan_sip, IAX2) o ContactStatus (PJSIP)
+            if estado_lower in ("unregistered", "rejected", "unreachable"):
                 return "ERROR", "peer"
-            elif estado_lower == "registered":
+            elif estado_lower in ("registered", "reachable", "nonqualified"):
                 return "INFO", "peer"
-            return "WARN", "peer"
+            return "WARNING", "peer"
 
 
 class NormalizadorCDR:

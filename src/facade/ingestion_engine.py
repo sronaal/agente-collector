@@ -359,13 +359,16 @@ class MotorIngestion:
                     await self.conector.conectar_con_reintentos()
                     self.stream = StreamAMI(fuente_eventos=self.conector)
                     self.heartbeat.comando.gestor = self.conector.gestor_llamadas
+                    # Los cuelgues ocurridos sin conexion no llegaron
+                    self.contexto.metricas.llamadas_activas = 0
                     self.logger.info("Reconexion AMI exitosa, reanudando procesamiento")
                 except ConnectionError as e:
+                    # Abandonar dejaria al agente vivo pero ciego hasta reiniciarlo a
+                    # mano. El stream sigue cerrado, asi que el bucle vuelve a intentarlo.
                     self.logger.error(
-                        "Reconexion AMI agotada, deteniendo procesamiento",
+                        "Asterisk sigue sin responder, se reintentara",
                         contexto={"error": str(e)}
                     )
-                    break
 
             except asyncio.CancelledError:
                 self.logger.info("Procesamiento de eventos cancelado")

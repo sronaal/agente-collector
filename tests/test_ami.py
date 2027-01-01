@@ -6,11 +6,15 @@ Los mensajes son capturas de Asterisk 20.6.
 import asyncio
 import hashlib
 import unittest
+from unittest.mock import AsyncMock, MagicMock
 
 from src.connectors.ami_client import ClienteAMI, ErrorAMI
 from src.connectors.ami_connector import ConectorAMI
+from src.core.contexto import ContextoEjecucion, EstadoAgente
 from src.core.logger import LoggerEstructurado
-from src.strategies.normalization import NormalizadorAMI, NormalizadorQueue
+from src.facade.ingestion_engine import MotorIngestion
+from src.iterators.ami_stream import StreamAMI
+from src.strategies.normalization import NormalizadorAMI, NormalizadorLogSIP, NormalizadorQueue, NormalizadorSIP
 
 CANAL = {"Uniqueid": "1.0", "Linkedid": "1.0", "Channel": "PJSIP/101-1", "CallerIDNum": "101",
          "Context": "int", "Exten": "200"}
@@ -184,12 +188,77 @@ class PruebasConector(unittest.IsolatedAsyncioTestCase):
         datos = NormalizadorQueue().normalizar(entrada)["datos"]
         self.assertEqual((datos["subtipo"], datos["cola"], datos["origen"]), ("QueueEntry", "ventas", "101"))
 
+    async def test_cola_sin_llamadas_no_es_mal_servicio(self):
+        self.s.evento("QueueParams", Queue="a", Completed="0", Abandoned="0", ServicelevelPerf="0.0")
+        self.s.evento("QueueParams", Queue="b", Completed="0", Abandoned="3", ServicelevelPerf="0.0")
+        self.assertEqual([e["nivel_servicio"] for e in await self.recibidos()], ["100", "0.0"])
+
+    async def test_vuelve_a_consultar_las_colas(self):
+        conector = ConectorAMI("127.0.0.1", self.s.puerto, "u", "clave")
+        conector.intervalo_colas = 0.05
+        await conector.conectar()
+        await asyncio.sleep(0.2)
+        await conector.desconectar()
+        consultas = [a for a in self.s.acciones if a["Action"] == "QueueStatus"]
+        self.assertGreaterEqual(len(consultas), 4)  # una es la de asyncSetUp
+        await asyncio.sleep(0.15)
+        self.assertEqual(len([a for a in self.s.acciones if a["Action"] == "QueueStatus"]), len(consultas))
+
+    async def test_contacto_pjsip_llega_como_evento_sip(self):
+        self.s.evento("ContactStatus", URI="sip:101@10.0.0.5:5060", ContactStatus="Unreachable",
+                      AOR="101", EndpointName="101", RoundtripUsec="N/A")
+        (evento,) = await self.recibidos()
+        sip = NormalizadorSIP().normalizar(evento)["datos"]
+        self.assertEqual((sip["metodo"], sip["origen"], sip["estado"]),
+                         ("ContactStatus", "101", "Unreachable"))
+        registro = NormalizadorLogSIP().normalizar(evento)["datos"]
+        self.assertEqual((registro["nivel"], registro["mensaje"]),
+                         ("ERROR", "Peer 101 cambio a estado Unreachable"))
+
     async def test_perder_la_conexion_termina_la_lectura(self):
         self.s.escritor.close()
         with self.assertRaises(ConnectionError):
             async for _ in self.c.leer_eventos():
                 pass
         self.assertFalse(self.c.esta_conectado)
+
+
+class PruebasMotor(unittest.IsolatedAsyncioTestCase):
+    async def test_sigue_reintentando_tras_agotar_un_ciclo(self):
+        motor = MotorIngestion.__new__(MotorIngestion)
+        motor.logger = LoggerEstructurado.obtener_instancia()
+        motor.contexto = ContextoEjecucion.obtener_instancia()
+        motor.contexto.estado = EstadoAgente.ACTIVO
+        motor.contexto.metricas.llamadas_activas = 3
+        motor.config = MagicMock()
+        motor.heartbeat = MagicMock()
+        ciclos = []
+
+        class Conector:
+            gestor_llamadas = "nuevo"
+
+            async def conectar_con_reintentos(self):
+                ciclos.append(1)
+                if len(ciclos) < 3:
+                    raise ConnectionError("agotado")
+
+            async def desconectar(self):
+                pass
+
+            async def leer_eventos(self):
+                if len(ciclos) == 3:
+                    motor.contexto.estado = EstadoAgente.DETENIENDOSE
+                    return
+                raise ConnectionError("cerrado")
+                yield
+
+        motor.fabrica = MagicMock(crear_conector=AsyncMock(side_effect=lambda **_: Conector()))
+        motor.conector = Conector()
+        motor.stream = StreamAMI(motor.conector)
+        await asyncio.wait_for(motor._bucle_procesamiento_eventos(), 2)
+        self.assertEqual(len(ciclos), 3)
+        self.assertEqual(motor.heartbeat.comando.gestor, "nuevo")
+        self.assertEqual(motor.contexto.metricas.llamadas_activas, 0)
 
 
 if __name__ == "__main__":
