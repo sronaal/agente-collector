@@ -81,6 +81,8 @@ class ConectorAMI(ConectorBase):
         self.gestor_llamadas: Optional[ClienteAMI] = None
         # Cola asincrona que actua como buffer entre callbacks AMI y pipeline
         self._cola_eventos: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(maxsize=5000)
+        # Segundos entre consultas del estado de las colas
+        self.intervalo_colas = 60.0
         # Bandera de estado de conexion
         self._conectado = False
         # Parametros de reconexion con backoff exponencial
@@ -129,6 +131,9 @@ class ConectorAMI(ConectorBase):
             await self.gestor_llamadas.conectar()
             self._conectado = True
             await self._solicitar_queue_status()
+            tarea = asyncio.create_task(self._refrescar_colas())
+            self._tareas.add(tarea)
+            tarea.add_done_callback(self._tareas.discard)
             self.logger.info("Conexion AMI establecida exitosamente")
         except Exception as error:
             # Marcar como desconectado en caso de error
@@ -190,6 +195,9 @@ class ConectorAMI(ConectorBase):
         # Marcar como desconectado inmediatamente (previene nuevos envios)
         self._conectado = False
 
+        for tarea in list(self._tareas):
+            tarea.cancel()
+
         # Solo cerrar si hay un gestor de llamadas activo
         if self.gestor_llamadas is not None:
             try:
@@ -213,13 +221,24 @@ class ConectorAMI(ConectorBase):
         if self.gestor_llamadas is None:
             return
         try:
-            self.logger.info("Solicitando estado de colas (QueueStatus)")
             await self.gestor_llamadas.enviar_accion({"Action": "QueueStatus"})
         except Exception as error:
             self.logger.error(
                 "Error al solicitar QueueStatus",
                 contexto={"error": str(error)}
             )
+
+    async def _refrescar_colas(self) -> None:
+        """Repite QueueStatus mientras dure la conexion.
+
+        Asterisk no avisa cuando cambian el nivel de servicio o las llamadas
+        que salen de la cola por tiempo agotado: hay que volver a preguntar.
+        """
+        while True:
+            await asyncio.sleep(self.intervalo_colas)
+            if not self._conectado:
+                return
+            await self._solicitar_queue_status()
 
     async def leer_eventos(self) -> AsyncIterator[Dict[str, Any]]:
         """Itera sobre los eventos AMI entrantes de forma asincrona.
@@ -353,6 +372,9 @@ class ConectorAMI(ConectorBase):
         # QueueParams: parametros y estado actual de una cola
         @gestor.al_evento("QueueParams")
         async def _manejar_queue_params(mensaje: Mensaje) -> None:
+            # Sin llamadas Asterisk informa 0 %, que pareceria el peor servicio posible
+            sin_llamadas = mensaje.get("Completed") == "0" and mensaje.get("Abandoned") == "0"
+            nivel_servicio = "100" if sin_llamadas else mensaje.get("ServicelevelPerf", "0")
             self._encolar_evento({
                 "tipo": "QueueParams",
                 "cola": mensaje.get("Queue", ""),
@@ -360,8 +382,8 @@ class ConectorAMI(ConectorBase):
                 "estrategia": mensaje.get("Strategy", ""),
                 "llamadas_en_cola": mensaje.get("Calls", "0"),
                 # Porcentaje atendido dentro del objetivo (ServiceLevel es el objetivo en segundos)
-                "nivel_servicio": mensaje.get("ServicelevelPerf", "0"),
-                "llamadas_nivel_servicio": mensaje.get("ServicelevelPerf", "0"),
+                "nivel_servicio": nivel_servicio,
+                "llamadas_nivel_servicio": nivel_servicio,
                 "tiempo_espera_mas_antiguo": mensaje.get("Holdtime", "0"),
             })
 
@@ -638,10 +660,9 @@ class ConectorAMI(ConectorBase):
         async def _manejar_contact_status(mensaje: Mensaje) -> None:
             self._encolar_evento({
                 "tipo": "ContactStatus",
-                "endpoint": mensaje.get("Endpoint", ""),
+                "origen": mensaje.get("EndpointName") or mensaje.get("AOR"),
                 "estado": mensaje.get("ContactStatus", ""),
-                "uri_contacto": mensaje.get("ContactURI", ""),
-                "user_agent": mensaje.get("UserAgent", ""),
+                "direccion": mensaje.get("URI", ""),
             })
 
     def _es_canal_principal(self, mensaje: Mensaje) -> bool:

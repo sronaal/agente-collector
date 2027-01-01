@@ -36,7 +36,6 @@ MAPA_SEVERIDAD = {
     "Alarm": "CRITICAL",
     "AlarmClear": "WARNING",
     "Shutdown": "CRITICAL",
-    "ContactStatus": "WARNING",
 }
 
 
