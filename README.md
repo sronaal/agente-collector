@@ -77,6 +77,8 @@ pip install -r requirements.txt
 python -m unittest discover tests
 ```
 
+Para probar el agente con llamadas reales en tu computador, `pruebas/asterisk/` levanta dos centrales Asterisk en Docker. Ver `pruebas/asterisk/README.md`.
+
 ## Instalación Rápida
 
 ```bash
