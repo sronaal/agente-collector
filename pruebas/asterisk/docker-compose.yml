@@ -1,0 +1,67 @@
+# Dos centrales Asterisk y un proveedor SIP simulado, solo para pruebas locales.
+# Uso en README.md. Los puertos se cambian en .env (ver .env.example).
+name: callmetric-asterisk
+
+x-asterisk: &asterisk
+  image: andrius/asterisk:20.22.0_debian-trixie
+  healthcheck:
+    test: ["CMD", "asterisk", "-rx", "core waitfullybooted"]
+    interval: 5s
+    timeout: 5s
+    retries: 12
+
+services:
+  central-norte:
+    <<: *asterisk
+    hostname: central-norte
+    depends_on:
+      proveedor:
+        condition: service_healthy
+    environment:
+      CENTRAL: norte
+      ASTERISK_TERMINAL_OPTS: "-n"
+    ports:
+      - "127.0.0.1:${AMI_NORTE_PORT:-5038}:5038"
+    volumes:
+      # El agente supone que comparte zona horaria con Asterisk
+      - /etc/localtime:/etc/localtime:ro
+      - ./comun/modules.conf:/etc/asterisk/modules.conf:ro,z
+      - ./comun/manager.conf:/etc/asterisk/manager.conf:ro,z
+      - ./comun/cdr_manager.conf:/etc/asterisk/cdr_manager.conf:ro,z
+      - ./comun/pjsip.conf:/etc/asterisk/pjsip.conf:ro,z
+      - ./comun/extensions.conf:/etc/asterisk/extensions.conf:ro,z
+      - ./norte/asterisk.conf:/etc/asterisk/asterisk.conf:ro,z
+      - ./norte/queues.conf:/etc/asterisk/queues.conf:ro,z
+
+  central-sur:
+    <<: *asterisk
+    hostname: central-sur
+    depends_on:
+      proveedor:
+        condition: service_healthy
+    environment:
+      CENTRAL: sur
+      ASTERISK_TERMINAL_OPTS: "-n"
+    ports:
+      - "127.0.0.1:${AMI_SUR_PORT:-5039}:5038"
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./comun/modules.conf:/etc/asterisk/modules.conf:ro,z
+      - ./comun/manager.conf:/etc/asterisk/manager.conf:ro,z
+      - ./comun/cdr_manager.conf:/etc/asterisk/cdr_manager.conf:ro,z
+      - ./comun/pjsip.conf:/etc/asterisk/pjsip.conf:ro,z
+      - ./comun/extensions.conf:/etc/asterisk/extensions.conf:ro,z
+      - ./sur/asterisk.conf:/etc/asterisk/asterisk.conf:ro,z
+      - ./sur/queues.conf:/etc/asterisk/queues.conf:ro,z
+
+  # Hace de operador telefonico, de clientes que llaman y de telefonos de los agentes
+  proveedor:
+    <<: *asterisk
+    hostname: proveedor
+    environment:
+      ASTERISK_TERMINAL_OPTS: "-n"
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./comun/modules.conf:/etc/asterisk/modules.conf:ro,z
+      - ./proveedor/pjsip.conf:/etc/asterisk/pjsip.conf:ro,z
+      - ./proveedor/extensions.conf:/etc/asterisk/extensions.conf:ro,z
