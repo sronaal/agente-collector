@@ -28,6 +28,17 @@ from src.connectors.base import ConectorBase
 # Logger estructurado singleton para registro de eventos
 from src.core.logger import LoggerEstructurado
 
+# Frecuencia del reloj RTP por codec (RFC 3551 y RFC 7587). G722 usa 8 kHz
+# por una excepcion historica del estandar, aunque muestrea a 16 kHz.
+RELOJ_RTP = {
+    **dict.fromkeys(("ulaw", "alaw", "gsm", "g722", "g723", "g726", "g729", "ilbc", "speex"), 8000),
+    "speex16": 16000,
+    "siren7": 16000,
+    "siren14": 32000,
+    "speex32": 32000,
+    "opus": 48000,
+}
+
 
 class ConectorAMI(ConectorBase):
     """Conector que captura eventos AMI de Asterisk.
@@ -80,6 +91,9 @@ class ConectorAMI(ConectorBase):
         self.logger = LoggerEstructurado.obtener_instancia()
         # Llamadas en curso: id_unico -> instante de inicio (reloj monotono)
         self._inicio_llamadas: Dict[str, float] = {}
+        # Reloj RTP de cada llamada en curso, necesario para convertir el jitter
+        self._reloj_llamadas: Dict[str, int] = {}
+        self._tareas: set[asyncio.Task] = set()
         # Canales de destino ya vistos, para descartar tambien sus CDR
         self._canales_secundarios: OrderedDict[str, None] = OrderedDict()
 
@@ -301,6 +315,12 @@ class ConectorAMI(ConectorBase):
         async def _manejar_respuesta(mensaje: Mensaje) -> None:
             if mensaje.get("ChannelStateDesc") != "Up" or not self._es_canal_principal(mensaje):
                 return
+            # En una tarea aparte: la respuesta llega por el mismo lector que espera aqui
+            tarea = asyncio.create_task(
+                self._consultar_reloj_rtp(mensaje.get("Uniqueid"), mensaje.get("Channel"))
+            )
+            self._tareas.add(tarea)
+            tarea.add_done_callback(self._tareas.discard)
             self._encolar_evento({
                 "tipo": "Answer",
                 "id_unico": mensaje.get("Uniqueid"),
@@ -316,6 +336,7 @@ class ConectorAMI(ConectorBase):
             id_unico = mensaje.get("Uniqueid")
             # Hangup no informa la duracion: se mide desde Newchannel
             inicio = self._inicio_llamadas.pop(id_unico, None)
+            self._reloj_llamadas.pop(id_unico, None)
             duracion = 0 if inicio is None else round(time.monotonic() - inicio)
             self._encolar_evento({
                 "tipo": "Hangup",
@@ -505,14 +526,15 @@ class ConectorAMI(ConectorBase):
             id_unico = mensaje.get("Uniqueid")
             if id_unico not in self._inicio_llamadas or not mensaje.get("Report0FractionLost"):
                 return
+            reloj = self._reloj_llamadas.get(id_unico)
             ip, _, puerto = mensaje.get("From").rpartition(":")
             self._encolar_evento({
                 "tipo": "RTCPReceived",
                 "id_unico": id_unico,
                 # RFC 3550: fraccion en 1/256 -> porcentaje
                 "fraccion_perdida": self._escalar(mensaje.get("Report0FractionLost"), 100 / 256),
-                # Jitter en muestras de 8 kHz (ulaw, alaw, g729) -> ms
-                "jitter": self._escalar(mensaje.get("Report0IAJitter"), 1 / 8),
+                # Unidades del reloj RTP -> ms. Sin codec conocido no se informa.
+                "jitter": self._escalar(mensaje.get("Report0IAJitter"), 1000 / reloj) if reloj else "",
                 # Segundos -> ms
                 "rtt": self._escalar(mensaje.get("RTT"), 1000),
                 "ssrc": mensaje.get("SSRC"),
@@ -622,10 +644,32 @@ class ConectorAMI(ConectorBase):
                 "user_agent": mensaje.get("UserAgent", ""),
             })
 
-    @staticmethod
-    def _es_canal_principal(mensaje: Mensaje) -> bool:
+    def _es_canal_principal(self, mensaje: Mensaje) -> bool:
         id_unico = mensaje.get("Uniqueid")
+        # Una transferencia puede cambiar el Linkedid a mitad de la llamada:
+        # vale lo decidido en Newchannel.
+        if id_unico in self._inicio_llamadas:
+            return True
+        if id_unico in self._canales_secundarios:
+            return False
         return id_unico == mensaje.get("Linkedid", id_unico)
+
+    async def _consultar_reloj_rtp(self, id_unico: str, canal: str) -> None:
+        """Averigua el codec del canal; RTCPReceived no lo informa."""
+        if self.gestor_llamadas is None:
+            return
+        try:
+            respuesta = await self.gestor_llamadas.enviar_accion({
+                "Action": "Getvar", "Channel": canal, "Variable": "CHANNEL(audionativeformat)",
+            })
+        except ConnectionError:
+            return
+        # Ejemplos: "ulaw", "(ulaw|alaw)"
+        codecs = respuesta.get("Value").strip("()").split("|")
+        relojes = {RELOJ_RTP.get(codec) for codec in codecs}
+        reloj = relojes.pop() if len(relojes) == 1 else None
+        if reloj and id_unico in self._inicio_llamadas:
+            self._reloj_llamadas[id_unico] = reloj
 
     @staticmethod
     def _fecha_iso(fecha: str) -> str:

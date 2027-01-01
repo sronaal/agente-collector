@@ -22,7 +22,8 @@ def setUpModule():
 
 
 class ServidorAMI:
-    def __init__(self, secreto="clave", responde=True):
+    def __init__(self, secreto="clave", responde=True, codec="ulaw"):
+        self.codec = codec
         self.secreto, self.responde, self.acciones = secreto, responde, []
 
     async def __aenter__(self):
@@ -55,7 +56,7 @@ class ServidorAMI:
                     bien = accion["Key"] == hashlib.md5(f"42{self.secreto}".encode()).hexdigest()
                     self.enviar(Response="Success" if bien else "Error", ActionID=ident, Message="x")
                 elif self.responde:
-                    self.enviar(Response="Success", ActionID=ident)
+                    self.enviar(Response="Success", ActionID=ident, Value=self.codec)
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
 
@@ -122,6 +123,7 @@ class PruebasConector(unittest.IsolatedAsyncioTestCase):
         self.s.evento("Newstate", DESTINO, ChannelStateDesc="Up")
         self.s.evento("Newstate", CANAL, ChannelStateDesc="Ring")
         self.s.evento("Newstate", CANAL, ChannelStateDesc="Up")
+        await asyncio.sleep(0.05)
         self.s.evento("RTCPReceived", CANAL, From="10.0.0.1:4000", RTT="0.0200",
                       Report0FractionLost="64", Report0IAJitter="80")
         self.s.evento("Hangup", DESTINO, Cause="16")
@@ -140,6 +142,30 @@ class PruebasConector(unittest.IsolatedAsyncioTestCase):
         datos = final["datos"]
         self.assertEqual((datos["origen"], datos["destino"], datos["respondio"], datos["causa"]),
                          ("101", "200", True, "Normal Clearing"))
+
+    async def jitter(self, codec):
+        self.s.codec = codec
+        self.s.evento("Newchannel", CANAL)
+        self.s.evento("Newstate", CANAL, ChannelStateDesc="Up")
+        await asyncio.sleep(0.05)
+        self.s.evento("RTCPReceived", CANAL, Report0FractionLost="0", Report0IAJitter="480")
+        return (await self.recibidos())[-1]["jitter"]
+
+    async def test_jitter_con_opus(self):
+        self.assertEqual(await self.jitter("(opus)"), "10.00")
+
+    async def test_jitter_sin_codec_conocido_no_se_informa(self):
+        self.assertEqual(await self.jitter("(ulaw|opus)"), "")
+
+    async def test_transferencia_que_cambia_linkedid_registra_el_cuelgue(self):
+        self.s.evento("Newchannel", CANAL)
+        self.s.evento("Newchannel", DESTINO)
+        self.s.evento("Hangup", {**DESTINO, "Linkedid": "1.1"})
+        self.s.evento("Hangup", {**CANAL, "Linkedid": "0.5"})
+        eventos = await self.recibidos()
+        self.assertEqual([(e["tipo"], e["id_unico"]) for e in eventos],
+                         [("NewChannel", "1.0"), ("Hangup", "1.0")])
+        self.assertEqual(self.c._inicio_llamadas, {})
 
     async def test_cdr_con_zona_horaria(self):
         self.s.evento("Cdr", UniqueID="1.0", StartTime="2027-01-01 10:00:00", AnswerTime="",
